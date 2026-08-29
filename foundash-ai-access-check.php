@@ -1,0 +1,691 @@
+<?php
+/**
+ * Plugin Name:       Foundash AI Access Check
+ * Description:       Checks whether ChatGPT, Claude, Perplexity and Google's AI can actually read your website, and what is missing if they can't.
+ * Version:           1.0.0
+ * Requires at least: 6.0
+ * Requires PHP:      7.4
+ * Author:            Patrick
+ * License:           GPL-2.0-or-later
+ * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
+ * Text Domain:       foundash-ai-access-check
+ *
+ * Why this exists: AI assistants increasingly recommend local businesses, and a
+ * site can be completely unreadable to them without the owner ever knowing.
+ * Cloudflare, security plugins and robots.txt rules all block AI crawlers by
+ * default in some configurations. This tells you, in about ten seconds.
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit; // No direct access.
+}
+
+define( 'FOUNDASH_VERSION', '1.0.0' );
+define( 'FOUNDASH_SLUG', 'foundash-ai-access-check' );
+
+/**
+ * Per-request timeout, kept short so one unresponsive request cannot stall the
+ * admin page on its own. The run also aborts early if the site is down.
+ */
+define( 'FOUNDASH_TIMEOUT', 8 );
+
+/**
+ * Total wall-clock budget for one run. A full run makes eight requests, which
+ * at the per-request timeout is 64 seconds in the worst case, and shared
+ * hosting commonly kills PHP at 30. Left alone that is a white screen with no
+ * result at all, so the run gives up at the budget and says which checks it
+ * never reached.
+ */
+define( 'FOUNDASH_BUDGET', 20 );
+
+/**
+ * Has this run used up its budget? Takes the microtime the run started at.
+ */
+function foundash_out_of_time( $started ) {
+	return ( microtime( true ) - $started ) > FOUNDASH_BUDGET;
+}
+
+/**
+ * The crawlers that decide whether an AI assistant can describe your business.
+ *
+ * 'ua' is the real user agent each one sends, because firewalls match on the
+ * whole string, not just the product token. Google-Extended has no 'ua' on
+ * purpose: it is a robots.txt token only. Google crawls with Googlebot and
+ * then consults Google-Extended to decide whether the page may feed Gemini
+ * and AI Overviews, so there is no such user agent to be refused. Sending one
+ * and reporting the result would be inventing a finding.
+ */
+function foundash_crawlers() {
+	return array(
+		'GPTBot'          => array(
+			'label' => 'ChatGPT',
+			'ua'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.1; +https://openai.com/gptbot',
+		),
+		'OAI-SearchBot'   => array(
+			'label' => 'ChatGPT Search',
+			'ua'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot',
+		),
+		'ClaudeBot'       => array(
+			'label' => 'Claude',
+			'ua'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)',
+		),
+		'PerplexityBot'   => array(
+			'label' => 'Perplexity',
+			'ua'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)',
+		),
+		'Google-Extended' => array(
+			'label' => 'Google AI / Gemini',
+			'ua'    => null, // robots.txt token only, see above.
+		),
+	);
+}
+
+/**
+ * A refusal is a deliberate "go away". A 400 is a malformed request and a 5xx
+ * is the server falling over; treating either as a block produces false alarms.
+ */
+function foundash_is_refusal( $code ) {
+	return in_array( (int) $code, array( 401, 403, 429 ), true );
+}
+
+/**
+ * Fetch a URL as a given user agent. Returns array( code, body, error ). The
+ * code and body are null if the request never completed, in which case the
+ * error says why: on most hosts the reason a site cannot reach itself is a
+ * loopback or DNS problem, and repeating it back is more use to an owner than
+ * a bare "could not check".
+ */
+function foundash_fetch_as( $url, $user_agent ) {
+	$args = array(
+		'timeout'     => FOUNDASH_TIMEOUT,
+		'redirection' => 3,
+		'sslverify'   => true,
+		'headers'     => array( 'Cache-Control' => 'no-cache' ),
+	);
+	if ( null !== $user_agent ) {
+		$args['user-agent'] = $user_agent;
+	}
+
+	$response = wp_remote_get( $url, $args );
+
+	if ( is_wp_error( $response ) ) {
+		return array( null, null, $response->get_error_message() );
+	}
+	return array(
+		(int) wp_remote_retrieve_response_code( $response ),
+		wp_remote_retrieve_body( $response ),
+		null,
+	);
+}
+
+/**
+ * Build a URL at the domain root.
+ *
+ * robots.txt and llms.txt are only ever read at the root. If WordPress is
+ * installed in a subdirectory, home_url( '/robots.txt' ) points at a file no
+ * crawler will ever request, the 404 reads as "nothing is blocked", and the
+ * real file at the root goes unchecked. A silent false negative is the one
+ * failure this plugin cannot afford, so the root is built by hand.
+ */
+function foundash_root_url( $path ) {
+	$parts = wp_parse_url( home_url( '/' ) );
+
+	if ( empty( $parts['host'] ) ) {
+		return home_url( $path );
+	}
+
+	$scheme = empty( $parts['scheme'] ) ? 'https' : $parts['scheme'];
+	$port   = empty( $parts['port'] ) ? '' : ':' . $parts['port'];
+
+	return $scheme . '://' . $parts['host'] . $port . $path;
+}
+
+/**
+ * Parse robots.txt into groups, then work out which of our crawlers are told
+ * to stay away from the whole site.
+ *
+ * Three things this has to get right, because getting them wrong invents
+ * blocks that aren't there:
+ *
+ * 1. Comments are stripped with explode, not strtok. strtok skips leading
+ *    delimiters, so "#Disallow: /" comes back as a live directive.
+ * 2. A blank line ends a group; a comment-only line does not.
+ * 3. A crawler with its own group ignores the "*" group entirely. So
+ *    "User-agent: * / Disallow: /" plus "User-agent: GPTBot / Disallow:"
+ *    means GPTBot is allowed, not blocked.
+ *
+ * Returns bot => the matched directive, so any claim can be checked by hand.
+ */
+function foundash_robots_blocks() {
+	list( $code, $body ) = foundash_fetch_as( foundash_root_url( '/robots.txt' ), null );
+
+	if ( 200 !== $code || null === $body ) {
+		return array();
+	}
+
+	$groups   = array(); // lowercased agent => array( 'allow' => [], 'disallow' => [] )
+	$agents   = array(); // agents in the group currently being read
+	$in_rules = false;   // have we seen a rule since the last User-agent line?
+
+	foreach ( preg_split( '/\R/', $body ) as $raw ) {
+		$parts = explode( '#', $raw, 2 );
+		$line  = trim( $parts[0] );
+
+		if ( '' === $line ) {
+			if ( '' === trim( $raw ) ) {
+				$agents   = array();
+				$in_rules = false;
+			}
+			continue;
+		}
+
+		if ( false === strpos( $line, ':' ) ) {
+			continue;
+		}
+
+		list( $field, $value ) = array_map( 'trim', explode( ':', $line, 2 ) );
+		$field                 = strtolower( $field );
+
+		if ( 'user-agent' === $field ) {
+			if ( $in_rules ) {
+				$agents   = array();
+				$in_rules = false;
+			}
+			$key = strtolower( $value );
+			if ( ! isset( $groups[ $key ] ) ) {
+				$groups[ $key ] = array(
+					'allow'    => array(),
+					'disallow' => array(),
+				);
+			}
+			$agents[] = $key;
+			continue;
+		}
+
+		if ( 'allow' !== $field && 'disallow' !== $field ) {
+			continue;
+		}
+
+		$in_rules = true;
+		foreach ( $agents as $key ) {
+			$groups[ $key ][ $field ][] = $value;
+		}
+	}
+
+	$blocked = array();
+	foreach ( array_keys( foundash_crawlers() ) as $bot ) {
+		$key = strtolower( $bot );
+
+		if ( isset( $groups[ $key ] ) ) {
+			$rules = $groups[ $key ];
+			$label = $bot;
+		} elseif ( isset( $groups['*'] ) ) {
+			$rules = $groups['*'];
+			$label = '*';
+		} else {
+			continue;
+		}
+
+		// "Disallow: /" locks the site. An "Allow: /" in the same group
+		// unlocks it again, so don't report one without checking the other.
+		if ( in_array( '/', $rules['disallow'], true ) && ! in_array( '/', $rules['allow'], true ) ) {
+			$blocked[ $bot ] = "User-agent: {$label} / Disallow: /";
+		}
+	}
+
+	return $blocked;
+}
+
+/**
+ * Collect every @type in one decoded JSON-LD block.
+ *
+ * A type is not always a bare string. "@type": ["LocalBusiness", "HVACBusiness"]
+ * is common and a string-only pattern misses it completely, which would report
+ * a site with good markup as having none. Types also sit at any depth, inside
+ * @graph or a nested address or offer, so this walks the whole structure.
+ */
+function foundash_collect_types( $node, &$types ) {
+	if ( ! is_array( $node ) ) {
+		return;
+	}
+	foreach ( $node as $key => $value ) {
+		if ( '@type' === $key ) {
+			foreach ( (array) $value as $type ) {
+				if ( is_string( $type ) && '' !== $type ) {
+					$types[ $type ] = true;
+				}
+			}
+			continue;
+		}
+		if ( is_array( $value ) ) {
+			foundash_collect_types( $value, $types );
+		}
+	}
+}
+
+/**
+ * Pull the structured data types out of a page we have already downloaded.
+ * Takes the body rather than fetching, so the front page is only requested
+ * once per run.
+ */
+function foundash_schema_types( $body ) {
+	if ( null === $body ) {
+		return null;
+	}
+
+	if ( ! preg_match_all( '#<script[^>]*application/ld\+json[^>]*>(.*?)</script>#is', $body, $m ) ) {
+		return array();
+	}
+
+	$types = array();
+	foreach ( $m[1] as $json ) {
+		$data = json_decode( trim( $json ), true );
+		if ( is_array( $data ) ) {
+			foundash_collect_types( $data, $types );
+			continue;
+		}
+		// Invalid JSON still means the owner intended to publish schema, so read
+		// what we can off the raw text rather than reporting none at all.
+		if ( preg_match_all( '/"@type"\s*:\s*"([^"]+)"/', $json, $t ) ) {
+			foreach ( $t[1] as $type ) {
+				$types[ $type ] = true;
+			}
+		}
+	}
+
+	$types = array_keys( $types );
+	sort( $types );
+	return $types;
+}
+
+/**
+ * Is the front page telling engines not to list it?
+ *
+ * This needs its own check rather than being inferred from the WordPress
+ * setting. Since WordPress 5.3 the "Discourage search engines" switch no
+ * longer writes "Disallow: /" into robots.txt, which is what most write-ups
+ * still say; it emits this tag instead. SEO plugins emit it for their own
+ * reasons too. A crawler can still read a noindex page, so this is not a
+ * block, but it is an explicit instruction to leave the page out.
+ */
+function foundash_noindex( $body ) {
+	if ( null === $body || ! preg_match_all( '#<meta[^>]+>#i', $body, $m ) ) {
+		return false;
+	}
+	foreach ( $m[0] as $tag ) {
+		if ( ! preg_match( '/name\s*=\s*["\']?(?:robots|googlebot)["\']?/i', $tag ) ) {
+			continue;
+		}
+		if ( preg_match( '/content\s*=\s*["\'][^"\']*\bnoindex\b/i', $tag ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * The shape every result has, so a cache written by an older version can never
+ * cause an undefined-index warning on an upgrade.
+ */
+function foundash_blank_result() {
+	return array(
+		'version'   => FOUNDASH_VERSION,
+		'time'      => time(),
+		'browser'   => null,
+		'googlebot' => null,
+		'crawlers'  => array(),
+		'robots'    => array(),
+		'schema'    => null,
+		'llms_txt'  => false,
+		'noindex'   => false,
+		'partial'   => false,
+		'error'     => null,
+	);
+}
+
+/**
+ * Run every check. Cached briefly so repeated page loads don't hammer the site.
+ */
+function foundash_run_check( $force = false ) {
+	if ( ! $force ) {
+		$cached = get_transient( 'foundash_last_result' );
+		if ( is_array( $cached ) && isset( $cached['version'] ) && FOUNDASH_VERSION === $cached['version'] ) {
+			return array_merge( foundash_blank_result(), $cached );
+		}
+	}
+
+	$started = microtime( true );
+	$skipped = false;
+	$result  = foundash_blank_result();
+
+	list( $result['browser'], $home_body, $result['error'] ) = foundash_fetch_as(
+		home_url( '/' ),
+		'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'
+	);
+
+	// If an ordinary browser can't get the front page, nothing downstream means
+	// anything, and eight more timeouts would just stall the admin screen.
+	if ( null === $result['browser'] || $result['browser'] >= 400 ) {
+		set_transient( 'foundash_last_result', $result, MINUTE_IN_SECONDS * 5 );
+		return $result;
+	}
+
+	$result['schema']  = foundash_schema_types( $home_body );
+	$result['noindex'] = foundash_noindex( $home_body );
+
+	if ( foundash_out_of_time( $started ) ) {
+		$skipped = true;
+	} else {
+		$result['robots'] = foundash_robots_blocks();
+	}
+
+	if ( foundash_out_of_time( $started ) ) {
+		$skipped = true;
+	} else {
+		list( $result['googlebot'] ) = foundash_fetch_as(
+			home_url( '/' ),
+			'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'
+		);
+	}
+
+	foreach ( foundash_crawlers() as $bot => $meta ) {
+		if ( null === $meta['ua'] ) {
+			continue; // robots.txt token, nothing to request.
+		}
+		if ( foundash_out_of_time( $started ) ) {
+			$skipped = true;
+			break;
+		}
+		list( $code )               = foundash_fetch_as( home_url( '/' ), $meta['ua'] );
+		$result['crawlers'][ $bot ] = $code;
+	}
+
+	if ( foundash_out_of_time( $started ) ) {
+		$skipped = true;
+	} else {
+		$llms = wp_remote_head( foundash_root_url( '/llms.txt' ), array( 'timeout' => FOUNDASH_TIMEOUT ) );
+		if ( ! is_wp_error( $llms ) && 200 === (int) wp_remote_retrieve_response_code( $llms ) ) {
+			$result['llms_txt'] = true;
+		}
+	}
+
+	$result['partial'] = $skipped;
+
+	// A run that gave up early is worth keeping for a few minutes so a reload
+	// doesn't repeat the same stall, but it should not sit there for an hour.
+	set_transient( 'foundash_last_result', $result, $skipped ? MINUTE_IN_SECONDS * 5 : HOUR_IN_SECONDS );
+	return $result;
+}
+
+/**
+ * Turn the raw result into one honest sentence.
+ *
+ * Order matters. A block that was found is true whether or not the run
+ * finished, so those verdicts come first. "Nothing is blocking you" is only
+ * true if every check actually ran, so the partial guard sits above it.
+ */
+function foundash_verdict( $r ) {
+	if ( null === $r['browser'] || $r['browser'] >= 400 ) {
+		if ( ! empty( $r['error'] ) ) {
+			return array(
+				'unknown',
+				sprintf(
+					/* translators: %s: the error your server returned when it called itself */
+					__( 'We could not reach your site to test it. Your server said: %s', 'foundash-ai-access-check' ),
+					$r['error']
+				),
+			);
+		}
+		if ( null !== $r['browser'] ) {
+			return array(
+				'unknown',
+				sprintf(
+					/* translators: %d: an HTTP status code */
+					__( 'We could not reach your site to test it. Your front page answered HTTP %d.', 'foundash-ai-access-check' ),
+					(int) $r['browser']
+				),
+			);
+		}
+		return array( 'unknown', __( 'We could not reach your site to test it.', 'foundash-ai-access-check' ) );
+	}
+
+	$refused = array();
+	foreach ( $r['crawlers'] as $bot => $code ) {
+		if ( foundash_is_refusal( $code ) ) {
+			$refused[] = $bot;
+		}
+	}
+	$robots = array_keys( $r['robots'] );
+
+	// If Googlebot is refused too, this is a broken bot rule, not an AI policy,
+	// and it is costing them Google far more than it costs them ChatGPT.
+	if ( $refused && foundash_is_refusal( $r['googlebot'] ) ) {
+		return array( 'bad', __( 'Your site is refusing search and AI crawlers, including Google. This is almost certainly a misconfigured security or bot rule, and it will be hurting your Google ranking too.', 'foundash-ai-access-check' ) );
+	}
+
+	if ( $refused && $robots ) {
+		return array( 'bad', __( 'AI assistants are blocked from reading your site, both at the server and in robots.txt. They cannot describe or recommend your business.', 'foundash-ai-access-check' ) );
+	}
+	if ( $refused ) {
+		return array( 'bad', __( 'Your server is turning AI crawlers away. They cannot read your site, so they cannot recommend you.', 'foundash-ai-access-check' ) );
+	}
+	if ( $robots ) {
+		return array( 'warn', __( 'Your site serves AI crawlers, but your robots.txt tells them to stay out. Well-behaved ones will leave without reading anything.', 'foundash-ai-access-check' ) );
+	}
+	if ( ! empty( $r['noindex'] ) ) {
+		return array( 'warn', __( 'AI crawlers can read your front page, but it carries a noindex tag telling search and AI engines to leave it out of their results. That is the first thing to fix.', 'foundash-ai-access-check' ) );
+	}
+	if ( ! empty( $r['partial'] ) ) {
+		return array( 'unknown', __( 'The check ran out of time before it finished, so this is not a full answer. Nothing that did run found a block. Run it again for the rest.', 'foundash-ai-access-check' ) );
+	}
+	if ( null === $r['schema'] ) {
+		return array( 'warn', __( 'AI assistants can reach your site, but we could not read your front page well enough to check it for structured data.', 'foundash-ai-access-check' ) );
+	}
+	if ( empty( $r['schema'] ) ) {
+		return array( 'warn', __( 'AI can reach your site, but there is no structured data on your front page, so it has to guess what your business does.', 'foundash-ai-access-check' ) );
+	}
+
+	return array( 'good', __( 'AI assistants can read your site and there is structured data for them to use.', 'foundash-ai-access-check' ) );
+}
+
+/**
+ * WordPress has its own switch for this: Settings > Reading > "Discourage
+ * search engines from indexing this site". Since WordPress 5.3 it no longer
+ * touches robots.txt, so it cannot be found by reading that file; it sets the
+ * noindex tag instead. Reading the option directly names the cause and the
+ * exact screen that fixes it, which is faster than any amount of inference.
+ */
+function foundash_discouraged() {
+	return ! get_option( 'blog_public' );
+}
+
+/* -------------------------------------------------------------------------
+ * Admin screen
+ * ---------------------------------------------------------------------- */
+
+add_action( 'admin_menu', 'foundash_admin_menu' );
+function foundash_admin_menu() {
+	add_management_page(
+		__( 'Foundash AI Access Check', 'foundash-ai-access-check' ),
+		__( 'AI Access', 'foundash-ai-access-check' ),
+		'manage_options',
+		FOUNDASH_SLUG,
+		'foundash_render_page'
+	);
+}
+
+function foundash_render_page() {
+	if ( ! current_user_can( 'manage_options' ) ) {
+		wp_die( esc_html__( 'You do not have permission to view this page.', 'foundash-ai-access-check' ) );
+	}
+
+	$force = false;
+	if ( isset( $_POST['foundash_recheck'] ) && check_admin_referer( 'foundash_recheck_action', 'foundash_nonce' ) ) {
+		$force = true;
+	}
+
+	$r = foundash_run_check( $force );
+
+	list( $state, $sentence ) = foundash_verdict( $r );
+
+	$colours = array(
+		'good'    => '#1d7a3c',
+		'warn'    => '#8a6100',
+		'bad'     => '#a3231b',
+		'unknown' => '#6e6e73',
+	);
+	$colour = isset( $colours[ $state ] ) ? $colours[ $state ] : '#6e6e73';
+	?>
+	<div class="wrap">
+		<h1><?php esc_html_e( 'Foundash AI Access Check', 'foundash-ai-access-check' ); ?></h1>
+
+		<p style="max-width:38em;">
+			<?php esc_html_e( 'When someone asks ChatGPT or Google for a business like yours, the assistant has to read your website first. This checks whether it can.', 'foundash-ai-access-check' ); ?>
+		</p>
+
+		<p style="font-size:16px;font-weight:600;color:<?php echo esc_attr( $colour ); ?>;max-width:38em;">
+			<?php echo esc_html( $sentence ); ?>
+		</p>
+
+		<?php if ( foundash_discouraged() ) : ?>
+			<div class="notice notice-warning inline" style="max-width:44em;margin:1em 0;">
+				<p>
+					<?php esc_html_e( 'WordPress is currently set to discourage search engines. Since WordPress 5.3 that does not change robots.txt; it puts a noindex tag on your pages, so engines read them and are told not to list them. Turn it off under Settings > Reading.', 'foundash-ai-access-check' ); ?>
+					<a href="<?php echo esc_url( admin_url( 'options-reading.php' ) ); ?>"><?php esc_html_e( 'Open Reading settings', 'foundash-ai-access-check' ); ?></a>
+				</p>
+			</div>
+		<?php endif; ?>
+
+		<?php if ( ! empty( $r['partial'] ) ) : ?>
+			<div class="notice notice-warning inline" style="max-width:44em;margin:1em 0;">
+				<p><?php esc_html_e( 'This run stopped before every check finished, so some rows below say "Could not test" rather than giving an answer we cannot stand behind. That usually means your site is slow to answer requests from itself. Run it again.', 'foundash-ai-access-check' ); ?></p>
+			</div>
+		<?php endif; ?>
+
+		<table class="widefat striped" style="max-width:44em;margin-top:1em;">
+			<thead>
+				<tr>
+					<th><?php esc_html_e( 'Assistant', 'foundash-ai-access-check' ); ?></th>
+					<th><?php esc_html_e( 'Can it read your site?', 'foundash-ai-access-check' ); ?></th>
+					<th><?php esc_html_e( 'Detail', 'foundash-ai-access-check' ); ?></th>
+				</tr>
+			</thead>
+			<tbody>
+			<?php foreach ( foundash_crawlers() as $bot => $meta ) : ?>
+				<?php
+				$code    = isset( $r['crawlers'][ $bot ] ) ? $r['crawlers'][ $bot ] : null;
+				$refused = foundash_is_refusal( $code );
+				$robots  = isset( $r['robots'][ $bot ] ) ? $r['robots'][ $bot ] : '';
+
+				if ( $robots ) {
+					$status = __( 'Told to stay out', 'foundash-ai-access-check' );
+				} elseif ( $refused ) {
+					$status = __( 'Blocked', 'foundash-ai-access-check' );
+				} elseif ( null === $meta['ua'] ) {
+					$status = __( 'Allowed', 'foundash-ai-access-check' );
+				} elseif ( null === $code ) {
+					$status = __( 'Could not test', 'foundash-ai-access-check' );
+				} else {
+					$status = __( 'Yes', 'foundash-ai-access-check' );
+				}
+
+				if ( null === $meta['ua'] ) {
+					$detail = __( 'robots.txt only; Google reads the page as Googlebot', 'foundash-ai-access-check' );
+				} elseif ( null === $code ) {
+					$detail = '';
+				} else {
+					$detail = sprintf( 'HTTP %d', $code );
+				}
+				if ( $robots ) {
+					$detail = $detail ? $detail . ' · ' . $robots : $robots;
+				}
+				?>
+				<tr>
+					<td><strong><?php echo esc_html( $meta['label'] ); ?></strong><br>
+						<span style="color:#6e6e73;font-size:12px;"><?php echo esc_html( $bot ); ?></span></td>
+					<td><?php echo esc_html( $status ); ?></td>
+					<td style="color:#6e6e73;"><?php echo esc_html( $detail ); ?></td>
+				</tr>
+			<?php endforeach; ?>
+			</tbody>
+		</table>
+
+		<h2 style="margin-top:2em;"><?php esc_html_e( 'What AI finds once it gets in', 'foundash-ai-access-check' ); ?></h2>
+		<table class="widefat striped" style="max-width:44em;">
+			<tbody>
+				<tr>
+					<td><?php esc_html_e( 'Structured data on your front page', 'foundash-ai-access-check' ); ?></td>
+					<td>
+						<?php
+						if ( null === $r['schema'] ) {
+							esc_html_e( 'Could not check', 'foundash-ai-access-check' );
+						} elseif ( empty( $r['schema'] ) ) {
+							esc_html_e( 'None found. AI has to guess what you do.', 'foundash-ai-access-check' );
+						} else {
+							echo esc_html( implode( ', ', $r['schema'] ) );
+						}
+						?>
+					</td>
+				</tr>
+				<tr>
+					<td><?php esc_html_e( 'noindex on your front page', 'foundash-ai-access-check' ); ?></td>
+					<td><?php echo $r['noindex'] ? esc_html__( 'Present. Engines are told not to list this page.', 'foundash-ai-access-check' ) : esc_html__( 'Not present', 'foundash-ai-access-check' ); ?></td>
+				</tr>
+				<tr>
+					<td>llms.txt</td>
+					<td><?php echo $r['llms_txt'] ? esc_html__( 'Present', 'foundash-ai-access-check' ) : esc_html__( 'Not present (optional, but some assistants look for it)', 'foundash-ai-access-check' ); ?></td>
+				</tr>
+				<tr>
+					<td><?php esc_html_e( 'Googlebot (control)', 'foundash-ai-access-check' ); ?></td>
+					<td>
+						<?php
+						echo esc_html(
+							null === $r['googlebot']
+								? __( 'Could not test', 'foundash-ai-access-check' )
+								: sprintf( 'HTTP %d', $r['googlebot'] )
+						);
+						?>
+					</td>
+				</tr>
+			</tbody>
+		</table>
+
+		<form method="post" style="margin-top:1.5em;">
+			<?php wp_nonce_field( 'foundash_recheck_action', 'foundash_nonce' ); ?>
+			<button type="submit" name="foundash_recheck" class="button button-primary">
+				<?php esc_html_e( 'Run the check again', 'foundash-ai-access-check' ); ?>
+			</button>
+			<span style="color:#6e6e73;margin-left:1em;">
+				<?php
+				$age = max( 0, time() - (int) $r['time'] );
+				if ( $age < MINUTE_IN_SECONDS ) {
+					esc_html_e( 'Checked just now.', 'foundash-ai-access-check' );
+				} else {
+					printf(
+						/* translators: %s: human-readable time difference */
+						esc_html__( 'Last checked %s ago.', 'foundash-ai-access-check' ),
+						esc_html( human_time_diff( $r['time'], time() ) )
+					);
+				}
+				?>
+			</span>
+		</form>
+
+		<p style="margin-top:2em;color:#6e6e73;max-width:38em;font-size:13px;">
+			<?php esc_html_e( 'These requests come from your own server. If your site sits behind a CDN or firewall that your server bypasses when it calls itself, a block at that edge will not show up here. Checking from outside is the only way to be certain.', 'foundash-ai-access-check' ); ?>
+		</p>
+
+		<p style="color:#6e6e73;max-width:38em;font-size:13px;">
+			<?php esc_html_e( 'This plugin only reads your own site. It sends no data anywhere and requires no account.', 'foundash-ai-access-check' ); ?>
+		</p>
+	</div>
+	<?php
+}
+
+/**
+ * Clean up after ourselves.
+ */
+register_deactivation_hook( __FILE__, 'foundash_deactivate' );
+function foundash_deactivate() {
+	delete_transient( 'foundash_last_result' );
+}
