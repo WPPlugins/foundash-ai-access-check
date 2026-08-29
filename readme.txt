@@ -4,7 +4,7 @@ Tags: ai, seo, chatgpt, schema, crawler
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.0.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -20,7 +20,8 @@ Plenty of sites block those assistants without the owner ever knowing. Security 
 
 This plugin checks, from your own dashboard:
 
-* Whether **ChatGPT** (GPTBot and OAI-SearchBot), **Claude** (ClaudeBot), **Perplexity** (PerplexityBot) and **Google AI** (Google-Extended) are being served or refused
+* Whether the agents that fetch your page **when a customer asks** (OAI-SearchBot, ChatGPT-User, Perplexity-User, Claude-SearchBot) are being served or refused
+* Separately, whether the crawlers that **collect pages to train on** (GPTBot, ClaudeBot, PerplexityBot, Google-Extended) are being served or refused
 * Whether your **robots.txt** tells any of them to stay out
 * Whether WordPress's own **"Discourage search engines"** setting is on
 * Whether your front page carries a **noindex** tag telling engines not to list it
@@ -38,6 +39,29 @@ It only counts 401, 403 and 429 as a deliberate refusal. A 400 is a malformed re
 The robots.txt reader follows the real rules rather than guessing. A commented-out line is not a block. A rule written for your site as a whole does not apply to a crawler that has its own rules further down. An Allow that cancels a Disallow is respected. Each of those, done carelessly, invents a block that is not there.
 
 Every result shows the raw HTTP code and the exact robots.txt line behind it, so you can verify any claim it makes rather than taking it on trust.
+
+= Two different crawlers, two different consequences =
+
+Most tools in this space report one number for "AI crawlers" and leave you to
+assume the worst. There are really two kinds, and only one of them decides
+whether you can be recommended.
+
+Some agents fetch your page at the moment a person asks an assistant about your
+business. If those are refused, the assistant has nothing to read and cannot
+describe or recommend you. That is worth fixing.
+
+Others collect pages in bulk to train models on. Refusing those is a deliberate
+choice a lot of sites now make, and on its own it does not stop anyone
+recommending you.
+
+This matters more than it sounds. Across 293 local business websites checked in
+August 2026, 15 refused an AI crawler in robots.txt, and 14 of those 15 refused
+only the training crawlers while deliberately allowing the search-time agents by
+name. Reporting those 14 as "blocked from AI" would tell a business it is
+invisible when it is not.
+
+So this plugin tells you which kind you are refusing, and only raises an alarm
+for the kind that costs you something.
 
 = Why there is no score =
 
@@ -73,7 +97,13 @@ No. It makes requests to your own website and nothing else. There is no account,
 
 = It says AI crawlers are blocked. How do I fix it? =
 
-It depends where the block is, and the plugin tells you which.
+First check which kind. If the plugin says you are refusing only the training
+crawlers, nothing is broken and there may be nothing to fix; that is a choice,
+and it does not stop an assistant recommending you. Only a refused search-time
+agent actually costs you anything.
+
+If a search-time agent is being refused, it depends where the block is, and the
+plugin tells you which.
 
 If it is WordPress's own setting, go to Settings > Reading and untick "Discourage search engines from indexing this site".
 
@@ -98,6 +128,9 @@ As a control. If your site refuses AI crawlers but serves Googlebot, that points
 3. WordPress's "Discourage search engines" setting does not put anything in robots.txt. Since WordPress 5.3 it adds a noindex tag instead, so a tool that only reads robots.txt cannot see it at all.
 
 == Changelog ==
+
+= 1.0.1 =
+* Separates the agents that read your page when a customer asks from the crawlers that collect pages to train on, and only raises an alarm for the first kind. Adds ChatGPT-User as a request and Perplexity-User and Claude-SearchBot as robots.txt checks. Version 1.0.0 reported a training opt-out as "ChatGPT: blocked", which reads as "you are invisible" when the site is still perfectly readable at the moment a customer asks about it. That was measured, not guessed: of 293 local business sites, 14 of the 15 refusing an AI crawler in robots.txt refused only the training crawlers and allowed the search-time agents by name.
 
 = 1.0.0 =
 * First release. Crawler access checks for ChatGPT, ChatGPT Search, Claude and Perplexity using each one's real user agent, robots.txt parsing with correct group precedence, detection of WordPress's "Discourage search engines" setting, structured data detection, llms.txt detection, and a Googlebot control. robots.txt and llms.txt are read at the domain root, so a WordPress install in a subdirectory is checked against the file crawlers actually read. Structured data is read by decoding the JSON-LD rather than pattern matching it, so a type written as a list is counted. Runs are held to a wall clock budget and report themselves as incomplete rather than timing out. Detects a noindex tag on the front page, which is what WordPress's "Discourage search engines" setting has actually set since WordPress 5.3, and what an SEO plugin may set on its own.

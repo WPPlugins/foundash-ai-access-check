@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Foundash AI Access Check
  * Description:       Checks whether ChatGPT, Claude, Perplexity and Google's AI can actually read your website, and what is missing if they can't.
- * Version:           1.0.0
+ * Version:           1.0.1
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            Patrick
@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit; // No direct access.
 }
 
-define( 'FOUNDASH_VERSION', '1.0.0' );
+define( 'FOUNDASH_VERSION', '1.0.1' );
 define( 'FOUNDASH_SLUG', 'foundash-ai-access-check' );
 
 /**
@@ -57,27 +57,96 @@ function foundash_out_of_time( $started ) {
  */
 function foundash_crawlers() {
 	return array(
-		'GPTBot'          => array(
-			'label' => 'ChatGPT',
-			'ua'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.1; +https://openai.com/gptbot',
-		),
-		'OAI-SearchBot'   => array(
-			'label' => 'ChatGPT Search',
+		// SEARCH-TIME agents. These fetch your page at the moment someone asks
+		// an assistant about your business. Refusing one of these is what makes
+		// you unreadable when it actually counts.
+		'OAI-SearchBot'    => array(
+			'label' => 'ChatGPT search',
+			'kind'  => 'search',
 			'ua'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot',
 		),
-		'ClaudeBot'       => array(
-			'label' => 'Claude',
+		'ChatGPT-User'     => array(
+			'label' => 'ChatGPT, fetching for a user',
+			'kind'  => 'search',
+			'ua'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot',
+		),
+		'Perplexity-User'  => array(
+			'label' => 'Perplexity, fetching for a user',
+			'kind'  => 'search',
+			'ua'    => null,
+			'note'  => 'Checked in robots.txt. Not requested, to keep the run inside its time budget.',
+		),
+		'Claude-SearchBot' => array(
+			'label' => 'Claude search',
+			'kind'  => 'search',
+			'ua'    => null,
+			'note'  => 'Checked in robots.txt. Not requested, to keep the run inside its time budget.',
+		),
+
+		// TRAINING crawlers. These collect pages to train on. Refusing them is a
+		// legitimate, common and increasingly deliberate choice, and on its own
+		// it does not stop an assistant recommending you. Measured 2026-08-29
+		// across 293 local business sites: of the 15 refusing an AI crawler in
+		// robots.txt, 14 refused only these and deliberately allowed the
+		// search-time agents above.
+		'GPTBot'           => array(
+			'label' => 'OpenAI, collecting training data',
+			'kind'  => 'training',
+			'ua'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.1; +https://openai.com/gptbot',
+		),
+		'ClaudeBot'        => array(
+			'label' => 'Anthropic, collecting training data',
+			'kind'  => 'training',
 			'ua'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)',
 		),
-		'PerplexityBot'   => array(
-			'label' => 'Perplexity',
+		'PerplexityBot'    => array(
+			'label' => 'Perplexity, indexing',
+			'kind'  => 'training',
 			'ua'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)',
 		),
-		'Google-Extended' => array(
+		'Google-Extended'  => array(
 			'label' => 'Google AI / Gemini',
-			'ua'    => null, // robots.txt token only, see above.
+			'kind'  => 'training',
+			'ua'    => null,
+			'note'  => 'robots.txt only; Google reads the page as Googlebot',
 		),
 	);
+}
+
+/**
+ * Crawler names of one kind, 'search' or 'training'.
+ */
+function foundash_crawlers_of( $kind ) {
+	$out = array();
+	foreach ( foundash_crawlers() as $bot => $meta ) {
+		if ( $kind === $meta['kind'] ) {
+			$out[] = $bot;
+		}
+	}
+	return $out;
+}
+
+/**
+ * Is this crawler refused, either at the server or in robots.txt?
+ */
+function foundash_is_blocked( $r, $bot ) {
+	if ( ! empty( $r['robots'][ $bot ] ) ) {
+		return true;
+	}
+	return isset( $r['crawlers'][ $bot ] ) && foundash_is_refusal( $r['crawlers'][ $bot ] );
+}
+
+/**
+ * Blocked crawlers of one kind.
+ */
+function foundash_blocked_of( $r, $kind ) {
+	$out = array();
+	foreach ( foundash_crawlers_of( $kind ) as $bot ) {
+		if ( foundash_is_blocked( $r, $bot ) ) {
+			$out[] = $bot;
+		}
+	}
+	return $out;
 }
 
 /**
@@ -455,7 +524,14 @@ function foundash_verdict( $r ) {
 			$refused[] = $bot;
 		}
 	}
-	$robots = array_keys( $r['robots'] );
+
+	// The distinction this whole screen turns on. A search-time agent fetches
+	// your page when a customer actually asks an assistant about you; refusing
+	// one costs you the recommendation. A training crawler collects pages to
+	// train on; refusing one is a choice a lot of businesses now make on
+	// purpose, and it does not stop anyone recommending you. Reporting them as
+	// the same thing tells a business it is invisible when it is not.
+	$search_blocked = foundash_blocked_of( $r, 'search' );
 
 	// If Googlebot is refused too, this is a broken bot rule, not an AI policy,
 	// and it is costing them Google far more than it costs them ChatGPT.
@@ -463,14 +539,8 @@ function foundash_verdict( $r ) {
 		return array( 'bad', __( 'Your site is refusing search and AI crawlers, including Google. This is almost certainly a misconfigured security or bot rule, and it will be hurting your Google ranking too.', 'foundash-ai-access-check' ) );
 	}
 
-	if ( $refused && $robots ) {
-		return array( 'bad', __( 'AI assistants are blocked from reading your site, both at the server and in robots.txt. They cannot describe or recommend your business.', 'foundash-ai-access-check' ) );
-	}
-	if ( $refused ) {
-		return array( 'bad', __( 'Your server is turning AI crawlers away. They cannot read your site, so they cannot recommend you.', 'foundash-ai-access-check' ) );
-	}
-	if ( $robots ) {
-		return array( 'warn', __( 'Your site serves AI crawlers, but your robots.txt tells them to stay out. Well-behaved ones will leave without reading anything.', 'foundash-ai-access-check' ) );
+	if ( $search_blocked ) {
+		return array( 'bad', __( 'When someone asks an assistant about your business, it cannot read your page. The agents that fetch a page on a user\'s behalf are being turned away, so you cannot be described or recommended.', 'foundash-ai-access-check' ) );
 	}
 	if ( ! empty( $r['noindex'] ) ) {
 		return array( 'warn', __( 'AI crawlers can read your front page, but it carries a noindex tag telling search and AI engines to leave it out of their results. That is the first thing to fix.', 'foundash-ai-access-check' ) );
@@ -547,6 +617,24 @@ function foundash_render_page() {
 			<?php echo esc_html( $sentence ); ?>
 		</p>
 
+		<?php
+		$training_blocked = foundash_blocked_of( $r, 'training' );
+		$search_blocked   = foundash_blocked_of( $r, 'search' );
+		?>
+		<?php if ( $training_blocked && ! $search_blocked ) : ?>
+			<div class="notice notice-info inline" style="max-width:44em;margin:1em 0;">
+				<p>
+					<?php
+					printf(
+						/* translators: %s: comma separated list of crawler names */
+						esc_html__( 'You are refusing %s, which collect pages to train models on. That is a deliberate choice a lot of sites now make, and it is not costing you recommendations: the agents that fetch your page when a customer actually asks an assistant about you are being served normally. Nothing here needs fixing unless you did not mean to do it.', 'foundash-ai-access-check' ),
+						esc_html( implode( ', ', $training_blocked ) )
+					);
+					?>
+				</p>
+			</div>
+		<?php endif; ?>
+
 		<?php if ( foundash_discouraged() ) : ?>
 			<div class="notice notice-warning inline" style="max-width:44em;margin:1em 0;">
 				<p>
@@ -566,6 +654,7 @@ function foundash_render_page() {
 			<thead>
 				<tr>
 					<th><?php esc_html_e( 'Assistant', 'foundash-ai-access-check' ); ?></th>
+					<th><?php esc_html_e( 'What it is for', 'foundash-ai-access-check' ); ?></th>
 					<th><?php esc_html_e( 'Can it read your site?', 'foundash-ai-access-check' ); ?></th>
 					<th><?php esc_html_e( 'Detail', 'foundash-ai-access-check' ); ?></th>
 				</tr>
@@ -590,7 +679,7 @@ function foundash_render_page() {
 				}
 
 				if ( null === $meta['ua'] ) {
-					$detail = __( 'robots.txt only; Google reads the page as Googlebot', 'foundash-ai-access-check' );
+					$detail = isset( $meta['note'] ) ? $meta['note'] : __( 'robots.txt only', 'foundash-ai-access-check' );
 				} elseif ( null === $code ) {
 					$detail = '';
 				} else {
@@ -603,6 +692,13 @@ function foundash_render_page() {
 				<tr>
 					<td><strong><?php echo esc_html( $meta['label'] ); ?></strong><br>
 						<span style="color:#6e6e73;font-size:12px;"><?php echo esc_html( $bot ); ?></span></td>
+					<td style="color:#6e6e73;">
+						<?php
+						echo 'search' === $meta['kind']
+							? esc_html__( 'Reading your page when a customer asks', 'foundash-ai-access-check' )
+							: esc_html__( 'Collecting pages to train on', 'foundash-ai-access-check' );
+						?>
+					</td>
 					<td><?php echo esc_html( $status ); ?></td>
 					<td style="color:#6e6e73;"><?php echo esc_html( $detail ); ?></td>
 				</tr>
