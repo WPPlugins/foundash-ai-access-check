@@ -1,11 +1,13 @@
 <?php
 /**
  * Plugin Name:       Foundash AI Access Check
+ * Plugin URI:        https://foundash-ai.github.io/
  * Description:       Checks whether ChatGPT, Claude, Perplexity and Google's AI can actually read your website, and what is missing if they can't.
- * Version:           1.0.1
+ * Version:           1.0.2
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            Patrick
+ * Author URI:        https://foundash-ai.github.io/
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain:       foundash-ai-access-check

@@ -1,10 +1,10 @@
 === Foundash AI Access Check ===
 Contributors: boiledpotat0
-Tags: ai, seo, chatgpt, schema, crawler
+Tags: gptbot, llms.txt, robots.txt, ai visibility, aeo
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.1
+Stable tag: 1.0.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,8 @@ People increasingly ask an AI assistant to recommend a business instead of searc
 Your AI visibility starts here. If ChatGPT, Claude, Perplexity or Google's AI cannot reach your pages, nothing else you do for AI search matters, because there is nothing for them to read.
 
 Plenty of sites block those assistants without the owner ever knowing. Security plugins, host defaults and robots.txt rules can all turn AI crawlers away while ordinary visitors see nothing wrong. If that is happening to you, no amount of good content will help, because nothing is being read.
+
+That is not a guess. I measured 293 local business websites and found that eighteen refuse an AI crawler while serving browsers normally, and twelve of those eighteen have no robots.txt rule about AI at all. Nobody chose it and nobody was told. The full method and numbers are at https://foundash-ai.github.io/
 
 This plugin checks, from your own dashboard:
 
@@ -128,6 +130,9 @@ As a control. If your site refuses AI crawlers but serves Googlebot, that points
 3. WordPress's "Discourage search engines" setting does not put anything in robots.txt. Since WordPress 5.3 it adds a noindex tag instead, so a tool that only reads robots.txt cannot see it at all.
 
 == Changelog ==
+
+= 1.0.2 =
+* Links to the research the plugin is based on: 293 local business sites measured for AI crawler blocking.
 
 = 1.0.1 =
 * Separates the agents that read your page when a customer asks from the crawlers that collect pages to train on, and only raises an alarm for the first kind. Adds ChatGPT-User as a request and Perplexity-User and Claude-SearchBot as robots.txt checks. Version 1.0.0 reported a training opt-out as "ChatGPT: blocked", which reads as "you are invisible" when the site is still perfectly readable at the moment a customer asks about it. That was measured, not guessed: of 293 local business sites, 14 of the 15 refusing an AI crawler in robots.txt refused only the training crawlers and allowed the search-time agents by name.
