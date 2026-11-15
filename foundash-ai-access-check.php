@@ -1,9 +1,9 @@
 <?php
 /**
- * Plugin Name:       Foundash AI Access Check
+ * Plugin Name:       Foundash AI Crawler Check: AEO, GEO and AI Bot Access
  * Plugin URI:        https://foundash-ai.github.io/
  * Description:       Checks whether ChatGPT, Claude, Perplexity and Google's AI can actually read your website, and what is missing if they can't.
- * Version:           1.0.2
+ * Version:           1.0.4
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            Patrick
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit; // No direct access.
 }
 
-define( 'FOUNDASH_VERSION', '1.0.1' );
+define( 'FOUNDASH_VERSION', '1.0.4' );
 define( 'FOUNDASH_SLUG', 'foundash-ai-access-check' );
 
 /**
@@ -571,6 +571,31 @@ function foundash_discouraged() {
 	return ! get_option( 'blog_public' );
 }
 
+/**
+ * Turn that setting off.
+ *
+ * This is the one thing on this screen the plugin can put right itself. The
+ * cause is a single WordPress option, the change is reversible from the same
+ * screen it came from, and sending someone to go and find Settings > Reading is
+ * asking them to do work we can do for them.
+ *
+ * Returns true only when the setting was on and is now off, so the caller can
+ * tell "fixed it" apart from "there was nothing to fix".
+ */
+function foundash_allow_indexing() {
+	if ( ! current_user_can( 'manage_options' ) ) {
+		return false;
+	}
+	if ( ! foundash_discouraged() ) {
+		return false;
+	}
+
+	update_option( 'blog_public', 1 );
+	delete_transient( 'foundash_last_result' );
+
+	return true;
+}
+
 /* -------------------------------------------------------------------------
  * Admin screen
  * ---------------------------------------------------------------------- */
@@ -578,7 +603,7 @@ function foundash_discouraged() {
 add_action( 'admin_menu', 'foundash_admin_menu' );
 function foundash_admin_menu() {
 	add_management_page(
-		__( 'Foundash AI Access Check', 'foundash-ai-access-check' ),
+		__( 'Foundash AI Crawler Check', 'foundash-ai-access-check' ),
 		__( 'AI Access', 'foundash-ai-access-check' ),
 		'manage_options',
 		FOUNDASH_SLUG,
@@ -596,6 +621,12 @@ function foundash_render_page() {
 		$force = true;
 	}
 
+	$just_allowed = false;
+	if ( isset( $_POST['foundash_allow_indexing'] ) && check_admin_referer( 'foundash_allow_indexing_action', 'foundash_allow_nonce' ) ) {
+		$just_allowed = foundash_allow_indexing();
+		$force        = true;
+	}
+
 	$r = foundash_run_check( $force );
 
 	list( $state, $sentence ) = foundash_verdict( $r );
@@ -609,7 +640,7 @@ function foundash_render_page() {
 	$colour = isset( $colours[ $state ] ) ? $colours[ $state ] : '#6e6e73';
 	?>
 	<div class="wrap">
-		<h1><?php esc_html_e( 'Foundash AI Access Check', 'foundash-ai-access-check' ); ?></h1>
+		<h1><?php esc_html_e( 'Foundash AI Crawler Check', 'foundash-ai-access-check' ); ?></h1>
 
 		<p style="max-width:38em;">
 			<?php esc_html_e( 'When someone asks ChatGPT or Google for a business like yours, the assistant has to read your website first. This checks whether it can.', 'foundash-ai-access-check' ); ?>
@@ -637,12 +668,24 @@ function foundash_render_page() {
 			</div>
 		<?php endif; ?>
 
+		<?php if ( $just_allowed ) : ?>
+			<div class="notice notice-success inline" style="max-width:44em;margin:1em 0;">
+				<p><?php esc_html_e( 'Done. Assistants and search engines are allowed to list your pages again. You can put it back at any time under Settings > Reading.', 'foundash-ai-access-check' ); ?></p>
+			</div>
+		<?php endif; ?>
+
 		<?php if ( foundash_discouraged() ) : ?>
 			<div class="notice notice-warning inline" style="max-width:44em;margin:1em 0;">
 				<p>
-					<?php esc_html_e( 'WordPress is currently set to discourage search engines. Since WordPress 5.3 that does not change robots.txt; it puts a noindex tag on your pages, so engines read them and are told not to list them. Turn it off under Settings > Reading.', 'foundash-ai-access-check' ); ?>
-					<a href="<?php echo esc_url( admin_url( 'options-reading.php' ) ); ?>"><?php esc_html_e( 'Open Reading settings', 'foundash-ai-access-check' ); ?></a>
+					<?php esc_html_e( 'WordPress is currently set to discourage search engines. Since WordPress 5.3 that does not change robots.txt; it puts a noindex tag on your pages, so engines read them and are told not to list them.', 'foundash-ai-access-check' ); ?>
 				</p>
+				<form method="post" style="margin:0 0 0.5em;">
+					<?php wp_nonce_field( 'foundash_allow_indexing_action', 'foundash_allow_nonce' ); ?>
+					<button type="submit" name="foundash_allow_indexing" class="button button-primary">
+						<?php esc_html_e( 'Allow assistants to list this site', 'foundash-ai-access-check' ); ?>
+					</button>
+					<a href="<?php echo esc_url( admin_url( 'options-reading.php' ) ); ?>" style="margin-left:1em;"><?php esc_html_e( 'Or change it yourself under Settings > Reading', 'foundash-ai-access-check' ); ?></a>
+				</form>
 			</div>
 		<?php endif; ?>
 

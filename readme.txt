@@ -1,14 +1,14 @@
-=== Foundash AI Access Check ===
+=== Foundash AI Crawler Check: AEO, GEO and AI Bot Access ===
 Contributors: boiledpotat0
-Tags: gptbot, llms.txt, robots.txt, ai visibility, aeo
+Tags: ai crawler, aeo, geo, ai visibility, gptbot
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.2
+Stable tag: 1.0.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Find out whether ChatGPT, Claude, Perplexity and Google's AI can actually read your website. Takes about ten seconds.
+Check if ChatGPT, Claude, Perplexity and Google AI can read your site, and find the Cloudflare, firewall or robots.txt rule blocking AI crawlers.
 
 == Description ==
 
@@ -130,6 +130,13 @@ As a control. If your site refuses AI crawlers but serves Googlebot, that points
 3. WordPress's "Discourage search engines" setting does not put anything in robots.txt. Since WordPress 5.3 it adds a noindex tag instead, so a tool that only reads robots.txt cannot see it at all.
 
 == Changelog ==
+
+= 1.0.4 =
+* New name and tags so the plugin is easier to find when you search for an AI crawler check. No other changes beyond 1.0.3.
+
+= 1.0.3 =
+* Fixes the "Discourage search engines" setting from this screen instead of telling you where to find it. The check already read the option directly to name the cause; now there is a button that turns it off, and a link to Settings > Reading for anyone who would rather do it themselves. It is reversible from the same place.
+* The version constant had drifted from the plugin header (1.0.1 against 1.0.2), so an upgrade did not clear the cached result it was supposed to clear. Both now read 1.0.3.
 
 = 1.0.2 =
 * Links to the research the plugin is based on: 293 local business sites measured for AI crawler blocking.
