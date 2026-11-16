@@ -4,7 +4,7 @@ Tags: ai crawler, aeo, geo, ai visibility, gptbot
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.4
+Stable tag: 1.0.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -22,8 +22,9 @@ That is not a guess. I measured 293 local business websites and found that eight
 
 This plugin checks, from your own dashboard:
 
-* Whether the agents that fetch your page **when a customer asks** (OAI-SearchBot, ChatGPT-User, Perplexity-User, Claude-SearchBot) are being served or refused
-* Separately, whether the crawlers that **collect pages to train on** (GPTBot, ClaudeBot, PerplexityBot, Google-Extended) are being served or refused
+* Whether the agents that fetch your page **when a customer asks** are being served or refused: OAI-SearchBot and ChatGPT-User are requested live, so you get the HTTP code each one returned
+* Whether Perplexity-User and Claude-SearchBot are allowed in your robots.txt. These two are not requested live, so the plugin reports their robots.txt rule and no HTTP code
+* Separately, whether the crawlers that **collect pages to train on** (GPTBot, ClaudeBot, PerplexityBot) are being served or refused, and whether your robots.txt allows Google-Extended, which is a robots.txt setting rather than a crawler that visits
 * Whether your **robots.txt** tells any of them to stay out
 * Whether WordPress's own **"Discourage search engines"** setting is on
 * Whether your front page carries a **noindex** tag telling engines not to list it
@@ -38,7 +39,7 @@ A refused crawler is not always a deliberate block, so this plugin does not shou
 
 It only counts 401, 403 and 429 as a deliberate refusal. A 400 is a malformed request and a 500 is your server erroring, and calling either a block would be misleading.
 
-The robots.txt reader follows the real rules rather than guessing. A commented-out line is not a block. A rule written for your site as a whole does not apply to a crawler that has its own rules further down. An Allow that cancels a Disallow is respected. Each of those, done carelessly, invents a block that is not there.
+The robots.txt reader follows the real rules rather than guessing. A commented-out line is not a block. A rule written for your site as a whole does not apply to a crawler that has its own rules further down. An Allow: / in the same group as a Disallow: / cancels it and is respected. Each of those, done carelessly, invents a block that is not there.
 
 Every result shows the raw HTTP code and the exact robots.txt line behind it, so you can verify any claim it makes rather than taking it on trust.
 
@@ -130,6 +131,11 @@ As a control. If your site refuses AI crawlers but serves Googlebot, that points
 3. WordPress's "Discourage search engines" setting does not put anything in robots.txt. Since WordPress 5.3 it adds a noindex tag instead, so a tool that only reads robots.txt cannot see it at all.
 
 == Changelog ==
+
+= 1.0.5 =
+* If robots.txt cannot be read (the server errors, rate-limits the request or does not answer), the check now says it could not confirm access. Before, it treated an unreadable robots.txt as one with no rules and could report that AI assistants can read your site when it had not checked. A missing robots.txt (404) still means nothing is blocked.
+* Crawlers that are only checked in robots.txt now show "Could not test" when robots.txt could not be read, not "Allowed".
+* The description now says which agents are requested live and which are only checked in robots.txt.
 
 = 1.0.4 =
 * New name and tags so the plugin is easier to find when you search for an AI crawler check. No other changes beyond 1.0.3.

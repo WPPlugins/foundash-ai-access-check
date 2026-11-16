@@ -3,7 +3,7 @@
  * Plugin Name:       Foundash AI Crawler Check: AEO, GEO and AI Bot Access
  * Plugin URI:        https://foundash-ai.github.io/
  * Description:       Checks whether ChatGPT, Claude, Perplexity and Google's AI can actually read your website, and what is missing if they can't.
- * Version:           1.0.4
+ * Version:           1.0.5
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            Patrick
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit; // No direct access.
 }
 
-define( 'FOUNDASH_VERSION', '1.0.4' );
+define( 'FOUNDASH_VERSION', '1.0.5' );
 define( 'FOUNDASH_SLUG', 'foundash-ai-access-check' );
 
 /**
@@ -230,7 +230,14 @@ function foundash_root_url( $path ) {
 function foundash_robots_blocks() {
 	list( $code, $body ) = foundash_fetch_as( foundash_root_url( '/robots.txt' ), null );
 
-	if ( 200 !== $code || null === $body ) {
+	// A 4xx means there are no rules (Google's documented handling). A 5xx, a
+	// 429 or no response means the file could not be read at all, which is a
+	// different answer and must not be reported as "nothing is blocked".
+	if ( null === $code || null === $body || 429 === $code || $code >= 500 ) {
+		return null;
+	}
+
+	if ( 200 !== $code ) {
 		return array();
 	}
 
@@ -406,6 +413,7 @@ function foundash_blank_result() {
 		'googlebot' => null,
 		'crawlers'  => array(),
 		'robots'    => array(),
+		'robots_unread' => false,
 		'schema'    => null,
 		'llms_txt'  => false,
 		'noindex'   => false,
@@ -445,9 +453,15 @@ function foundash_run_check( $force = false ) {
 	$result['noindex'] = foundash_noindex( $home_body );
 
 	if ( foundash_out_of_time( $started ) ) {
-		$skipped = true;
+		$skipped                 = true;
+		$result['robots_unread'] = true;
 	} else {
-		$result['robots'] = foundash_robots_blocks();
+		$robots = foundash_robots_blocks();
+		if ( null === $robots ) {
+			$result['robots_unread'] = true;
+		} else {
+			$result['robots'] = $robots;
+		}
 	}
 
 	if ( foundash_out_of_time( $started ) ) {
@@ -549,6 +563,9 @@ function foundash_verdict( $r ) {
 	}
 	if ( ! empty( $r['partial'] ) ) {
 		return array( 'unknown', __( 'The check ran out of time before it finished, so this is not a full answer. Nothing that did run found a block. Run it again for the rest.', 'foundash-ai-access-check' ) );
+	}
+	if ( ! empty( $r['robots_unread'] ) ) {
+		return array( 'unknown', __( 'We could not read your robots.txt file, so we cannot confirm that AI crawlers are allowed. Nothing here found a block, but the answer is incomplete. Check that robots.txt loads, then run the check again.', 'foundash-ai-access-check' ) );
 	}
 	if ( null === $r['schema'] ) {
 		return array( 'warn', __( 'AI assistants can reach your site, but we could not read your front page well enough to check it for structured data.', 'foundash-ai-access-check' ) );
@@ -715,6 +732,8 @@ function foundash_render_page() {
 					$status = __( 'Told to stay out', 'foundash-ai-access-check' );
 				} elseif ( $refused ) {
 					$status = __( 'Blocked', 'foundash-ai-access-check' );
+				} elseif ( null === $meta['ua'] && ! empty( $r['robots_unread'] ) ) {
+					$status = __( 'Could not test', 'foundash-ai-access-check' );
 				} elseif ( null === $meta['ua'] ) {
 					$status = __( 'Allowed', 'foundash-ai-access-check' );
 				} elseif ( null === $code ) {
@@ -724,7 +743,11 @@ function foundash_render_page() {
 				}
 
 				if ( null === $meta['ua'] ) {
-					$detail = isset( $meta['note'] ) ? $meta['note'] : __( 'robots.txt only', 'foundash-ai-access-check' );
+					if ( ! empty( $r['robots_unread'] ) ) {
+						$detail = __( 'robots.txt could not be read', 'foundash-ai-access-check' );
+					} else {
+						$detail = isset( $meta['note'] ) ? $meta['note'] : __( 'robots.txt only', 'foundash-ai-access-check' );
+					}
 				} elseif ( null === $code ) {
 					$detail = '';
 				} else {
