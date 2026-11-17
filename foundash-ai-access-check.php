@@ -3,7 +3,7 @@
  * Plugin Name:       Foundash AI Crawler Check: AEO, GEO and AI Bot Access
  * Plugin URI:        https://getfoundash.com/
  * Description:       Checks whether ChatGPT, Claude, Perplexity and Google's AI can actually read your website, and what is missing if they can't.
- * Version:           1.0.6
+ * Version:           1.0.7
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            Patrick
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit; // No direct access.
 }
 
-define( 'FOUNDASH_VERSION', '1.0.6' );
+define( 'FOUNDASH_VERSION', '1.0.7' );
 define( 'FOUNDASH_SLUG', 'foundash-ai-access-check' );
 
 /**
@@ -835,7 +835,12 @@ function foundash_render_page() {
 			</span>
 		</form>
 
-		<p style="margin-top:2em;color:#6e6e73;max-width:38em;font-size:13px;">
+		<p style="margin-top:2em;max-width:38em;">
+			<?php esc_html_e( 'This checks whether AI can read your site. It cannot tell you whether ChatGPT names your business when a customer asks.', 'foundash-ai-access-check' ); ?>
+			<a href="<?php echo esc_url( 'https://getfoundash.com/' ); ?>" target="_blank" rel="noopener"><?php esc_html_e( 'Foundash checks that by hand, and the first check is free.', 'foundash-ai-access-check' ); ?><span class="screen-reader-text"> <?php esc_html_e( '(opens in a new tab)', 'foundash-ai-access-check' ); ?></span></a>
+		</p>
+
+		<p style="color:#6e6e73;max-width:38em;font-size:13px;">
 			<?php esc_html_e( 'These requests come from your own server. If your site sits behind a CDN or firewall that your server bypasses when it calls itself, a block at that edge will not show up here. Checking from outside is the only way to be certain.', 'foundash-ai-access-check' ); ?>
 		</p>
 

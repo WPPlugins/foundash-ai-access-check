@@ -4,7 +4,7 @@ Tags: ai crawler, aeo, geo, ai visibility, gptbot
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.6
+Stable tag: 1.0.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -30,6 +30,8 @@ This plugin checks, from your own dashboard:
 * Whether you have an llms.txt file
 
 It then gives you one plain sentence saying where you stand.
+
+This plugin checks whether AI can read your site. It cannot tell you whether ChatGPT names your business when a customer asks. Foundash checks that by hand, and the first check is free: https://getfoundash.com/
 
 = How it decides what counts as a block =
 
@@ -114,6 +116,9 @@ As a control. If your site refuses AI crawlers but serves Googlebot, that points
 3. WordPress's "Discourage search engines" setting does not put anything in robots.txt. Since WordPress 5.3 it adds a noindex tag instead, so a tool that only reads robots.txt cannot see it at all.
 
 == Changelog ==
+
+= 1.0.7 =
+* One line under the results now says what the plugin cannot tell you (whether ChatGPT names your business) and links to Foundash, where the first check of that is free. The link is plain, with no tracking. No change to the checks.
 
 = 1.0.6 =
 * Links now point to getfoundash.com, the new home of Foundash. The link to the 293-site research now goes straight to it. No code changes.
