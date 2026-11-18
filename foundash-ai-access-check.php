@@ -2,8 +2,8 @@
 /**
  * Plugin Name:       Foundash AI Crawler Check: AEO, GEO and AI Bot Access
  * Plugin URI:        https://getfoundash.com/
- * Description:       Checks whether ChatGPT, Claude, Perplexity and Google's AI can actually read your website, and what is missing if they can't.
- * Version:           1.0.7
+ * Description:       Checks whether ChatGPT, Claude, Perplexity and Google's AI can read your website, and helps you publish the questions your customers ask, with FAQ code.
+ * Version:           1.1.0
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            Patrick
@@ -22,8 +22,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit; // No direct access.
 }
 
-define( 'FOUNDASH_VERSION', '1.0.7' );
+define( 'FOUNDASH_VERSION', '1.1.0' );
 define( 'FOUNDASH_SLUG', 'foundash-ai-access-check' );
+
+require_once __DIR__ . '/includes/qa.php';
 
 /**
  * Per-request timeout, kept short so one unresponsive request cannot stall the
@@ -65,7 +67,7 @@ function foundash_crawlers() {
 		'OAI-SearchBot'    => array(
 			'label' => 'ChatGPT search',
 			'kind'  => 'search',
-			'ua'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot',
+			'ua'    => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36; compatible; OAI-SearchBot/1.4; +https://openai.com/searchbot',
 		),
 		'ChatGPT-User'     => array(
 			'label' => 'ChatGPT, fetching for a user',
@@ -94,7 +96,7 @@ function foundash_crawlers() {
 		'GPTBot'           => array(
 			'label' => 'OpenAI, collecting training data',
 			'kind'  => 'training',
-			'ua'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.1; +https://openai.com/gptbot',
+			'ua'    => 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.4; +https://openai.com/gptbot',
 		),
 		'ClaudeBot'        => array(
 			'label' => 'Anthropic, collecting training data',
@@ -633,6 +635,12 @@ function foundash_render_page() {
 		wp_die( esc_html__( 'You do not have permission to view this page.', 'foundash-ai-access-check' ) );
 	}
 
+	$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'check'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks which tab to show.
+	if ( 'qa' === $tab ) {
+		foundash_qa_render_page();
+		return;
+	}
+
 	$force = false;
 	if ( isset( $_POST['foundash_recheck'] ) && check_admin_referer( 'foundash_recheck_action', 'foundash_nonce' ) ) {
 		$force = true;
@@ -658,6 +666,7 @@ function foundash_render_page() {
 	?>
 	<div class="wrap">
 		<h1><?php esc_html_e( 'Foundash AI Crawler Check', 'foundash-ai-access-check' ); ?></h1>
+		<?php foundash_tabs( 'check' ); ?>
 
 		<p style="max-width:38em;">
 			<?php esc_html_e( 'When someone asks ChatGPT or Google for a business like yours, the assistant has to read your website first. This checks whether it can.', 'foundash-ai-access-check' ); ?>

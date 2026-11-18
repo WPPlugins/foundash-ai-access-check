@@ -4,7 +4,7 @@ Tags: ai crawler, aeo, geo, ai visibility, gptbot
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.7
+Stable tag: 1.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -32,6 +32,16 @@ This plugin checks, from your own dashboard:
 It then gives you one plain sentence saying where you stand.
 
 This plugin checks whether AI can read your site. It cannot tell you whether ChatGPT names your business when a customer asks. Foundash checks that by hand, and the first check is free: https://getfoundash.com/
+
+= Questions and answers =
+
+AI assistants look for pages that answer a customer's question plainly. The Questions & answers tab helps you put those answers on your own site:
+
+* Tell it what you do and which town you're in, and it suggests questions customers often ask, such as "How much does plumbing cost in Reston?"
+* Write a short answer to each. It flags answers that are missing, too long, or slow to get to the point.
+* Approve the ones you're happy with. Only approved answers appear on your site, wherever you add the [foundash_qa] shortcode, together with FAQ code built from exactly the same text.
+
+You write the answers. There is no AI service and no account, and nothing is sent anywhere.
 
 = How it decides what counts as a block =
 
@@ -73,13 +83,14 @@ Google-Extended is reported from robots.txt only. There is no such crawler to re
 
 = Privacy =
 
-The plugin only requests your own site. It sends nothing to any third party, needs no account, API key or signup, and stores nothing beyond a one hour cache of your last result.
+The plugin only requests your own site. It sends nothing to any third party and needs no account, API key or signup. It stores a one hour cache of your last check, plus the questions, answers and business details you enter on the Questions & answers tab. Deleting the plugin removes all of it.
 
 == Installation ==
 
 1. Upload the plugin folder to `/wp-content/plugins/`, or install it through the Plugins screen.
 2. Activate it.
 3. Go to Tools > AI Access.
+4. To add questions and answers, open the Questions & answers tab. Then add a Shortcode block with [foundash_qa] to the page where you want them.
 
 == Frequently Asked Questions ==
 
@@ -105,6 +116,18 @@ No, and be wary of anything claiming it will. Whether an assistant names you dep
 
 What this tells you is whether you are in the running at all, because a site that cannot be read cannot be recommended.
 
+= Does the Questions & answers tab write the answers for me? =
+
+No. You write them, because you know your business and your customers. It suggests common questions and checks that each answer is short and direct, but every word is yours, and nothing appears on your site until you approve it.
+
+= Will the FAQ code get me a special result in Google? =
+
+Probably not. Google stopped showing FAQ rich results for most websites in 2023. The FAQ code is there so search engines and AI assistants can read each question and its answer clearly.
+
+= Can I use it with Yoast SEO or Rank Math? =
+
+Yes. If your SEO plugin already adds FAQ code to the same page, for example through its own FAQ block, use one or the other on that page, not both.
+
 = Why does it check Googlebot? =
 
 As a control. If your site refuses AI crawlers but serves Googlebot, that points at an AI-specific rule. If it refuses both, you have a general bot problem that is hurting your Google ranking as well, which is more urgent.
@@ -116,6 +139,11 @@ As a control. If your site refuses AI crawlers but serves Googlebot, that points
 3. WordPress's "Discourage search engines" setting does not put anything in robots.txt. Since WordPress 5.3 it adds a noindex tag instead, so a tool that only reads robots.txt cannot see it at all.
 
 == Changelog ==
+
+= 1.1.0 =
+* New Questions & answers tab. Write the questions customers ask with short answers, approve them, and show them anywhere with the [foundash_qa] shortcode, with FAQ code built from the same text. Suggested questions are filled in from your business and town. Answers are checked for being missing, too long or slow to get to the point. Nothing is shown until you approve it.
+* OpenAI's search crawler and training crawler are now requested with the user agent strings OpenAI currently publishes (OAI-SearchBot 1.4, GPTBot 1.4).
+* Deleting the plugin now removes everything it stored.
 
 = 1.0.7 =
 * One line under the results now says what the plugin cannot tell you (whether ChatGPT names your business) and links to Foundash, where the first check of that is free. The link is plain, with no tracking. No change to the checks.
