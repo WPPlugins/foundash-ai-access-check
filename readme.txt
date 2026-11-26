@@ -2,9 +2,9 @@
 Contributors: boiledpotat0
 Tags: ai crawler, aeo, geo, ai visibility, gptbot
 Requires at least: 6.0
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.1.0
+Stable tag: 1.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -139,6 +139,10 @@ As a control. If your site refuses AI crawlers but serves Googlebot, that points
 3. WordPress's "Discourage search engines" setting does not put anything in robots.txt. Since WordPress 5.3 it adds a noindex tag instead, so a tool that only reads robots.txt cannot see it at all.
 
 == Changelog ==
+
+= 1.1.1 =
+* Tested with WordPress 7.2.
+* The answer preview on the Questions & answers tab is now escaped where it is printed, as WordPress's Plugin Check asks. It looks the same as before.
 
 = 1.1.0 =
 * New Questions & answers tab. Write the questions customers ask with short answers, approve them, and show them anywhere with the [foundash_qa] shortcode, with FAQ code built from the same text. Suggested questions are filled in from your business and town. Answers are checked for being missing, too long or slow to get to the point. Nothing is shown until you approve it.

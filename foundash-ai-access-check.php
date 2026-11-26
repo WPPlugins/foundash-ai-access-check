@@ -3,7 +3,7 @@
  * Plugin Name:       Foundash AI Crawler Check: AEO, GEO and AI Bot Access
  * Plugin URI:        https://getfoundash.com/
  * Description:       Checks whether ChatGPT, Claude, Perplexity and Google's AI can read your website, and helps you publish the questions your customers ask, with FAQ code.
- * Version:           1.1.0
+ * Version:           1.1.1
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            Patrick
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit; // No direct access.
 }
 
-define( 'FOUNDASH_VERSION', '1.1.0' );
+define( 'FOUNDASH_VERSION', '1.1.1' );
 define( 'FOUNDASH_SLUG', 'foundash-ai-access-check' );
 
 require_once __DIR__ . '/includes/qa.php';

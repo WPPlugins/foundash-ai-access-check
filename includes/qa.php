@@ -501,7 +501,7 @@ function foundash_qa_render_page() {
 				?>
 			</h2>
 			<div style="max-width:44em;background:#fff;border:1px solid #dcdcde;padding:4px 18px 10px;">
-				<?php echo foundash_qa_html( $ready ); // phpcs:ignore WordPress.Security.EscapingOutput.OutputNotEscaped -- built from escaped parts in foundash_qa_html(). ?>
+				<?php echo wp_kses_post( foundash_qa_html( $ready ) ); ?>
 			</div>
 			<details style="max-width:44em;margin-top:10px;">
 				<summary><?php esc_html_e( 'See the FAQ code it adds', 'foundash-ai-access-check' ); ?></summary>
