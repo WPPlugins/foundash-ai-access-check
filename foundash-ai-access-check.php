@@ -3,7 +3,7 @@
  * Plugin Name:       Foundash AI Crawler Check: AEO, GEO and AI Bot Access
  * Plugin URI:        https://getfoundash.com/
  * Description:       Checks whether ChatGPT, Claude, Perplexity and Google's AI can read your website, and helps you publish the questions your customers ask, with FAQ code.
- * Version:           1.1.1
+ * Version:           1.1.2
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            Patrick
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit; // No direct access.
 }
 
-define( 'FOUNDASH_VERSION', '1.1.1' );
+define( 'FOUNDASH_VERSION', '1.1.2' );
 define( 'FOUNDASH_SLUG', 'foundash-ai-access-check' );
 
 require_once __DIR__ . '/includes/qa.php';
@@ -162,8 +162,8 @@ function foundash_is_refusal( $code ) {
 }
 
 /**
- * Fetch a URL as a given user agent. Returns array( code, body, error ). The
- * code and body are null if the request never completed, in which case the
+ * Fetch a URL as a given user agent. Returns array( code, body, error, robots
+ * header ). The code and body are null if the request never completed, in which case the
  * error says why: on most hosts the reason a site cannot reach itself is a
  * loopback or DNS problem, and repeating it back is more use to an owner than
  * a bare "could not check".
@@ -182,12 +182,13 @@ function foundash_fetch_as( $url, $user_agent ) {
 	$response = wp_remote_get( $url, $args );
 
 	if ( is_wp_error( $response ) ) {
-		return array( null, null, $response->get_error_message() );
+		return array( null, null, $response->get_error_message(), '' );
 	}
 	return array(
 		(int) wp_remote_retrieve_response_code( $response ),
 		wp_remote_retrieve_body( $response ),
 		null,
+		wp_remote_retrieve_header( $response, 'x-robots-tag' ),
 	);
 }
 
@@ -306,10 +307,15 @@ function foundash_robots_blocks() {
 			continue;
 		}
 
-		// "Disallow: /" locks the site. An "Allow: /" in the same group
-		// unlocks it again, so don't report one without checking the other.
-		if ( in_array( '/', $rules['disallow'], true ) && ! in_array( '/', $rules['allow'], true ) ) {
-			$blocked[ $bot ] = "User-agent: {$label} / Disallow: /";
+		// "Disallow: /" and "Disallow: /*" both lock the site. An Allow in the
+		// same group unlocks it again if it is at least as long, because the
+		// longer rule wins and a tie goes to Allow (RFC 9309). So don't report
+		// one without checking the other.
+		$whole = array( '/*', '/' );
+		$lock  = (string) current( array_intersect( $whole, $rules['disallow'] ) );
+		$open  = (string) current( array_intersect( $whole, $rules['allow'] ) );
+		if ( '' !== $lock && strlen( $open ) < strlen( $lock ) ) {
+			$blocked[ $bot ] = "User-agent: {$label} / Disallow: {$lock}";
 		}
 	}
 
@@ -387,20 +393,53 @@ function foundash_schema_types( $body ) {
  * still say; it emits this tag instead. SEO plugins emit it for their own
  * reasons too. A crawler can still read a noindex page, so this is not a
  * block, but it is an explicit instruction to leave the page out.
+ *
+ * The same instruction can also come as a header, "X-Robots-Tag: noindex",
+ * which nobody finds by looking at the page source. Returns 'tag', 'header' or
+ * an empty string, so the screen can say where to look.
  */
-function foundash_noindex( $body ) {
-	if ( null === $body || ! preg_match_all( '#<meta[^>]+>#i', $body, $m ) ) {
-		return false;
-	}
-	foreach ( $m[0] as $tag ) {
-		if ( ! preg_match( '/name\s*=\s*["\']?(?:robots|googlebot)["\']?/i', $tag ) ) {
-			continue;
+function foundash_noindex( $body, $header = '' ) {
+	if ( null !== $body && preg_match_all( '#<meta[^>]+>#i', $body, $m ) ) {
+		foreach ( $m[0] as $tag ) {
+			if ( ! preg_match( '/name\s*=\s*["\']?(?:robots|googlebot)["\']?/i', $tag ) ) {
+				continue;
+			}
+			if ( preg_match( '/content\s*=\s*(["\'])(.*?)\1/is', $tag, $c ) && foundash_says_noindex( $c[2] ) ) {
+				return 'tag';
+			}
 		}
-		if ( preg_match( '/content\s*=\s*["\'][^"\']*\bnoindex\b/i', $tag ) ) {
-			return true;
+	}
+
+	// A server can send the header more than once, and a line can be meant for
+	// one crawler only: "X-Robots-Tag: somebot: noindex". Like the tag above,
+	// only lines for everybody or for Googlebot count.
+	foreach ( (array) $header as $line ) {
+		$mine = '';
+		$bot  = '';
+		foreach ( explode( ',', (string) $line ) as $part ) {
+			if ( preg_match( '/^\s*([a-z0-9_-]+)\s*:\s*(.*)$/is', $part, $p ) && ! preg_match( '/^(?:max-|unavailable_after)/i', $p[1] ) ) {
+				$bot  = strtolower( $p[1] );
+				$part = $p[2];
+			}
+			if ( '' === $bot || 'googlebot' === $bot ) {
+				$mine .= ',' . $part;
+			}
+		}
+		if ( foundash_says_noindex( $mine ) ) {
+			return 'header';
 		}
 	}
-	return false;
+	return '';
+}
+
+/**
+ * Does a list of robots directives say noindex? "none" is short for "noindex,
+ * nofollow". Pairs like "max-image-preview:none" go first, their "none" means
+ * something else.
+ */
+function foundash_says_noindex( $directives ) {
+	$directives = preg_replace( '/[a-z_-]+\s*:[^,]*/i', '', (string) $directives );
+	return (bool) preg_match( '/(?:^|[\s,])(?:noindex|none)(?:$|[\s,])/i', $directives );
 }
 
 /**
@@ -418,7 +457,7 @@ function foundash_blank_result() {
 		'robots_unread' => false,
 		'schema'    => null,
 		'llms_txt'  => false,
-		'noindex'   => false,
+		'noindex'   => '',
 		'partial'   => false,
 		'error'     => null,
 	);
@@ -439,7 +478,7 @@ function foundash_run_check( $force = false ) {
 	$skipped = false;
 	$result  = foundash_blank_result();
 
-	list( $result['browser'], $home_body, $result['error'] ) = foundash_fetch_as(
+	list( $result['browser'], $home_body, $result['error'], $home_robots ) = foundash_fetch_as(
 		home_url( '/' ),
 		'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'
 	);
@@ -452,7 +491,7 @@ function foundash_run_check( $force = false ) {
 	}
 
 	$result['schema']  = foundash_schema_types( $home_body );
-	$result['noindex'] = foundash_noindex( $home_body );
+	$result['noindex'] = foundash_noindex( $home_body, $home_robots );
 
 	if ( foundash_out_of_time( $started ) ) {
 		$skipped                 = true;
@@ -559,6 +598,9 @@ function foundash_verdict( $r ) {
 
 	if ( $search_blocked ) {
 		return array( 'bad', __( 'When someone asks an assistant about your business, it cannot read your page. The agents that fetch a page on a user\'s behalf are being turned away, so you cannot be described or recommended.', 'foundash-ai-access-check' ) );
+	}
+	if ( 'header' === $r['noindex'] ) {
+		return array( 'warn', __( 'AI crawlers can read your front page, but your server sends a header with it, X-Robots-Tag: noindex, telling search and AI engines to leave it out of their results. That is the first thing to fix. Look in your SEO plugin and your .htaccess file, or ask your host where it comes from.', 'foundash-ai-access-check' ) );
 	}
 	if ( ! empty( $r['noindex'] ) ) {
 		return array( 'warn', __( 'AI crawlers can read your front page, but it carries a noindex tag telling search and AI engines to leave it out of their results. That is the first thing to fix.', 'foundash-ai-access-check' ) );
@@ -802,7 +844,17 @@ function foundash_render_page() {
 				</tr>
 				<tr>
 					<td><?php esc_html_e( 'noindex on your front page', 'foundash-ai-access-check' ); ?></td>
-					<td><?php echo $r['noindex'] ? esc_html__( 'Present. Engines are told not to list this page.', 'foundash-ai-access-check' ) : esc_html__( 'Not present', 'foundash-ai-access-check' ); ?></td>
+					<td>
+						<?php
+						if ( 'header' === $r['noindex'] ) {
+							esc_html_e( 'Present, in the X-Robots-Tag header your server sends. Engines are told not to list this page.', 'foundash-ai-access-check' );
+						} elseif ( $r['noindex'] ) {
+							esc_html_e( 'Present. Engines are told not to list this page.', 'foundash-ai-access-check' );
+						} else {
+							esc_html_e( 'Not present', 'foundash-ai-access-check' );
+						}
+						?>
+					</td>
 				</tr>
 				<tr>
 					<td>llms.txt</td>

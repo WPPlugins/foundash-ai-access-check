@@ -4,7 +4,7 @@ Tags: ai crawler, aeo, geo, ai visibility, gptbot
 Requires at least: 6.0
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.1.1
+Stable tag: 1.1.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -25,7 +25,7 @@ This plugin checks, from your own dashboard:
 * Separately, whether the crawlers that collect pages to train on (GPTBot, ClaudeBot, PerplexityBot) are being served or refused, and whether your robots.txt allows Google-Extended, which is a robots.txt setting and not a crawler that visits
 * Whether your robots.txt tells any of them to stay out
 * Whether WordPress's own "Discourage search engines" setting is on
-* Whether your front page carries a noindex tag telling engines not to list it
+* Whether your front page carries a noindex tag, or your server sends a noindex header with it, telling engines not to list it
 * Whether your front page has structured data for an assistant to lift facts from
 * Whether you have an llms.txt file
 
@@ -139,6 +139,11 @@ As a control. If your site refuses AI crawlers but serves Googlebot, that points
 3. WordPress's "Discourage search engines" setting does not put anything in robots.txt. Since WordPress 5.3 it adds a noindex tag instead, so a tool that only reads robots.txt cannot see it at all.
 
 == Changelog ==
+
+= 1.1.2 =
+* robots.txt: "Disallow: /*" closes the whole site just like "Disallow: /". The plugin missed it before.
+* robots.txt: "Allow: /*" opens the site again. Before, the plugin could report a block that wasn't there.
+* The noindex check now also finds the X-Robots-Tag header and the word "none", and says where it found it.
 
 = 1.1.1 =
 * Tested with WordPress 7.2.
